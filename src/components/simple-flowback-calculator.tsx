@@ -1,7 +1,7 @@
 "use client";
 
 import { type Dispatch, type SetStateAction, useEffect, useMemo, useRef, useState } from "react";
-import { Calculator, Camera, ChevronDown, Download, ImagePlus, Maximize2, Repeat2, Trash2, X } from "lucide-react";
+import { Calculator, Camera, ChevronDown, Download, ImagePlus, Maximize2, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -309,11 +309,7 @@ export function SimpleFlowbackCalculator() {
     <main className="mx-auto min-h-screen max-w-6xl px-4 py-6">
       <header className="flex flex-col justify-between gap-5 pb-6 md:flex-row md:items-end">
         <div className="flex items-center gap-5">
-          <div className="flex h-16 w-16 items-center justify-center rounded-[20px] border border-white/15 bg-black/35 shadow-glow">
-            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-gradient-to-br from-violet to-mint text-white">
-              <Repeat2 className="h-6 w-6" />
-            </div>
-          </div>
+          <img src="/flowback-logo.png" alt="Flowback logo" className="h-16 w-16 rounded-[20px] object-cover shadow-glow" />
           <div>
             <h1 className="font-display text-4xl font-bold leading-tight text-white">Flowback</h1>
             <p className="mt-1 text-lg text-slate-500">Upload funding + spending photos to see your real cashback.</p>
