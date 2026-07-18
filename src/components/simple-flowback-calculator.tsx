@@ -43,6 +43,7 @@ type PhotoParseResult = {
 };
 
 type PhotoKind = "funding" | "spending";
+type ExpandedPhoto = { kind: "funding" } | { kind: "spending"; index: number };
 
 type PhotoState = {
   name: string;
@@ -91,15 +92,26 @@ function largestValue(values: number[]) {
   return values.length ? Math.max(...values) : undefined;
 }
 
+function addNumberText(currentValue: string, nextValue: number | undefined) {
+  if (!nextValue) return currentValue;
+  const nextTotal = toNumber(currentValue) + nextValue;
+  return nextTotal > 0 ? String(Number(nextTotal.toFixed(2))) : currentValue;
+}
+
+function subtractNumberText(currentValue: string, nextValue: number | undefined) {
+  if (!nextValue) return currentValue;
+  const nextTotal = Math.max(0, toNumber(currentValue) - nextValue);
+  return nextTotal > 0 ? String(Number(nextTotal.toFixed(2))) : "";
+}
+
 export function SimpleFlowbackCalculator() {
   const [records, setRecords] = useState<SavedRecord[]>([]);
   const [showRecords, setShowRecords] = useState(false);
-  const [photos, setPhotos] = useState<Record<PhotoKind, PhotoState>>({
-    funding: emptyPhoto,
-    spending: emptyPhoto
-  });
-  const photosRef = useRef(photos);
-  const [expandedPhoto, setExpandedPhoto] = useState<PhotoKind | null>(null);
+  const [fundingPhoto, setFundingPhoto] = useState<PhotoState>(emptyPhoto);
+  const [spendingPhotos, setSpendingPhotos] = useState<PhotoState[]>([]);
+  const fundingPhotoRef = useRef(fundingPhoto);
+  const spendingPhotosRef = useRef(spendingPhotos);
+  const [expandedPhoto, setExpandedPhoto] = useState<ExpandedPhoto | null>(null);
   const [photoZoom, setPhotoZoom] = useState(1);
   const [photoPan, setPhotoPan] = useState({ x: 0, y: 0 });
   const [photoDrag, setPhotoDrag] = useState<{ startX: number; startY: number; baseX: number; baseY: number } | null>(null);
@@ -122,12 +134,17 @@ export function SimpleFlowbackCalculator() {
   }, [records]);
 
   useEffect(() => {
-    photosRef.current = photos;
-  }, [photos]);
+    fundingPhotoRef.current = fundingPhoto;
+  }, [fundingPhoto]);
+
+  useEffect(() => {
+    spendingPhotosRef.current = spendingPhotos;
+  }, [spendingPhotos]);
 
   useEffect(() => {
     return () => {
-      Object.values(photosRef.current).forEach((photo) => {
+      if (fundingPhotoRef.current.preview) URL.revokeObjectURL(fundingPhotoRef.current.preview);
+      spendingPhotosRef.current.forEach((photo) => {
         if (photo.preview) URL.revokeObjectURL(photo.preview);
       });
     };
@@ -160,17 +177,22 @@ export function SimpleFlowbackCalculator() {
     );
   }, [monthRecords]);
   const monthNetRate = monthSummary.spend > 0 ? monthSummary.net / monthSummary.spend : 0;
-  const expandedPreview = expandedPhoto ? photos[expandedPhoto].preview : "";
+  const expandedPreview = expandedPhoto
+    ? expandedPhoto.kind === "funding"
+      ? fundingPhoto.preview
+      : spendingPhotos[expandedPhoto.index]?.preview ?? ""
+    : "";
 
   function update(field: keyof ReturnType<typeof emptyForm>, value: string) {
     setForm((current) => ({ ...current, [field]: value }));
   }
 
-  function patchPhoto(kind: PhotoKind, patch: Partial<PhotoState>) {
-    setPhotos((current) => {
-      const next = { ...current[kind], ...patch };
-      return { ...current, [kind]: next };
-    });
+  function patchFundingPhoto(patch: Partial<PhotoState>) {
+    setFundingPhoto((current) => ({ ...current, ...patch }));
+  }
+
+  function patchSpendingPhoto(index: number, patch: Partial<PhotoState>) {
+    setSpendingPhotos((current) => current.map((photo, photoIndex) => photoIndex === index ? { ...photo, ...patch } : photo));
   }
 
   function applyParsedPhoto(kind: PhotoKind, parsed: PhotoParseResult) {
@@ -195,11 +217,11 @@ export function SimpleFlowbackCalculator() {
         ...current,
         date: parsed.date ?? current.date,
         note: parsed.note ?? current.note,
-        merchantMyrAmount: parsed.myrAmount ? String(parsed.myrAmount) : current.merchantMyrAmount,
-        usdDeducted: parsed.usdDeducted ? String(parsed.usdDeducted) : current.usdDeducted,
-        cashbackUsd: parsed.cashbackUsd ? String(parsed.cashbackUsd) : current.cashbackUsd,
-        fixedTransferFeeUsd: parsed.fixedTransferFeeUsd ? String(parsed.fixedTransferFeeUsd) : current.fixedTransferFeeUsd,
-        extraFeesUsd: parsed.networkFeeUsd ? String(parsed.networkFeeUsd) : current.extraFeesUsd,
+        merchantMyrAmount: addNumberText(current.merchantMyrAmount, parsed.myrAmount),
+        usdDeducted: addNumberText(current.usdDeducted, parsed.usdDeducted),
+        cashbackUsd: addNumberText(current.cashbackUsd, parsed.cashbackUsd),
+        fixedTransferFeeUsd: addNumberText(current.fixedTransferFeeUsd, parsed.fixedTransferFeeUsd),
+        extraFeesUsd: addNumberText(current.extraFeesUsd, parsed.networkFeeUsd),
         feeRemark: parsed.networkFeeUsd ? "Network fee" : current.feeRemark
       };
     });
@@ -218,17 +240,17 @@ export function SimpleFlowbackCalculator() {
     setMonth(record.date.slice(0, 7));
     setForm(emptyForm());
     clearPhoto("funding");
-    clearPhoto("spending");
+    clearAllSpendingPhotos();
   }
 
   async function selectPhoto(kind: PhotoKind, file: File | undefined) {
     if (!file) return;
-    if (photos[kind].preview) URL.revokeObjectURL(photos[kind].preview);
-    patchPhoto(kind, {
+    if (fundingPhoto.preview) URL.revokeObjectURL(fundingPhoto.preview);
+    patchFundingPhoto({
       name: file.name,
       preview: URL.createObjectURL(file),
       parsed: null,
-      status: kind === "funding" ? "Reading conversion photo..." : "Reading spending photo..."
+      status: "Reading conversion photo..."
     });
 
     const data = new FormData();
@@ -239,22 +261,23 @@ export function SimpleFlowbackCalculator() {
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error ?? "Could not read this photo.");
       const parsed = payload.parsed as PhotoParseResult;
-      patchPhoto(kind, {
+      patchFundingPhoto({
         parsed,
-        status: kind === "funding" ? "Conversion photo read. Confirm MYR paid and USD received below." : "Spending photo read. Confirm purchase, USD deducted, and cashback below."
+        status: "Conversion photo read. Confirm MYR paid and USD received below."
       });
       applyParsedPhoto(kind, parsed);
     } catch (error) {
-      patchPhoto(kind, {
+      patchFundingPhoto({
         status: error instanceof Error ? `${error.message} You can still type the details manually.` : "Could not read this photo. You can still type manually."
       });
     }
   }
 
   function clearPhoto(kind: PhotoKind) {
-    if (photos[kind].preview) URL.revokeObjectURL(photos[kind].preview);
-    patchPhoto(kind, emptyPhoto);
-    if (expandedPhoto === kind) {
+    if (kind !== "funding") return;
+    if (fundingPhoto.preview) URL.revokeObjectURL(fundingPhoto.preview);
+    setFundingPhoto(emptyPhoto);
+    if (expandedPhoto?.kind === kind) {
       setExpandedPhoto(null);
       setPhotoZoom(1);
       setPhotoPan({ x: 0, y: 0 });
@@ -262,8 +285,69 @@ export function SimpleFlowbackCalculator() {
     }
   }
 
-  function openExpandedPhoto(kind: PhotoKind) {
-    setExpandedPhoto(kind);
+  async function selectSpendingPhotos(files: FileList | null | undefined) {
+    const selectedFiles = Array.from(files ?? []);
+    if (!selectedFiles.length) return;
+
+    const startIndex = spendingPhotos.length;
+    const newPhotos = selectedFiles.map((file) => ({
+      name: file.name,
+      preview: URL.createObjectURL(file),
+      parsed: null,
+      status: "Reading spending photo..."
+    }));
+    setSpendingPhotos((current) => [...current, ...newPhotos]);
+
+    selectedFiles.forEach(async (file, fileIndex) => {
+      const index = startIndex + fileIndex;
+      const data = new FormData();
+      data.append("photo", file);
+
+      try {
+        const response = await fetch("/api/read-transaction", { method: "POST", body: data });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error ?? "Could not read this photo.");
+        const parsed = payload.parsed as PhotoParseResult;
+        patchSpendingPhoto(index, {
+          parsed,
+          status: "Spending photo read and added to totals. Confirm below."
+        });
+        applyParsedPhoto("spending", parsed);
+      } catch (error) {
+        patchSpendingPhoto(index, {
+          status: error instanceof Error ? `${error.message} You can still type the details manually.` : "Could not read this photo. You can still type manually."
+        });
+      }
+    });
+  }
+
+  function removeSpendingPhoto(index: number) {
+    const photo = spendingPhotos[index];
+    if (photo?.preview) URL.revokeObjectURL(photo.preview);
+    if (photo?.parsed) {
+      setForm((current) => ({
+        ...current,
+        merchantMyrAmount: subtractNumberText(current.merchantMyrAmount, photo.parsed?.myrAmount),
+        usdDeducted: subtractNumberText(current.usdDeducted, photo.parsed?.usdDeducted),
+        cashbackUsd: subtractNumberText(current.cashbackUsd, photo.parsed?.cashbackUsd),
+        fixedTransferFeeUsd: subtractNumberText(current.fixedTransferFeeUsd, photo.parsed?.fixedTransferFeeUsd) || "0",
+        extraFeesUsd: subtractNumberText(current.extraFeesUsd, photo.parsed?.networkFeeUsd) || "0"
+      }));
+    }
+    setSpendingPhotos((current) => current.filter((_, photoIndex) => photoIndex !== index));
+    if (expandedPhoto?.kind === "spending") closeExpandedPhoto();
+  }
+
+  function clearAllSpendingPhotos() {
+    spendingPhotos.forEach((photo) => {
+      if (photo.preview) URL.revokeObjectURL(photo.preview);
+    });
+    setSpendingPhotos([]);
+    if (expandedPhoto?.kind === "spending") closeExpandedPhoto();
+  }
+
+  function openExpandedPhoto(photo: ExpandedPhoto) {
+    setExpandedPhoto(photo);
     setPhotoZoom(1);
     setPhotoPan({ x: 0, y: 0 });
   }
@@ -336,19 +420,19 @@ export function SimpleFlowbackCalculator() {
           title="1. Conversion photo"
           description="Upload the screenshot where you convert MYR to USD."
           helper="Fills MYR paid and USD received."
-          photo={photos.funding}
+          photo={fundingPhoto}
           onSelect={(file) => selectPhoto("funding", file)}
           onClear={() => clearPhoto("funding")}
-          onExpand={() => openExpandedPhoto("funding")}
+          onExpand={() => openExpandedPhoto({ kind: "funding" })}
         />
-        <PhotoUploadCard
-          title="2. Spending photo"
-          description="Upload the card transaction where USD was spent for a MYR purchase."
-          helper="Fills purchase MYR, USD deducted, and cashback."
-          photo={photos.spending}
-          onSelect={(file) => selectPhoto("spending", file)}
-          onClear={() => clearPhoto("spending")}
-          onExpand={() => openExpandedPhoto("spending")}
+        <SpendingUploadCard
+          title="2. Spending photos"
+          description="Upload one or more card transactions paid from this conversion."
+          helper="Adds each purchase MYR, USD deducted, and cashback into totals."
+          photos={spendingPhotos}
+          onSelect={selectSpendingPhotos}
+          onClear={removeSpendingPhoto}
+          onExpand={(index) => openExpandedPhoto({ kind: "spending", index })}
         />
       </section>
 
@@ -505,6 +589,84 @@ function PhotoUploadCard({
             <summary className="cursor-pointer text-slate-300">Text read from photo</summary>
             <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap font-sans text-[11px] leading-4 text-slate-400">{photo.parsed.rawText || "No readable text found."}</pre>
           </details>
+        </div>
+      ) : null}
+    </Card>
+  );
+}
+
+function SpendingUploadCard({
+  title,
+  description,
+  helper,
+  photos,
+  onSelect,
+  onClear,
+  onExpand
+}: {
+  title: string;
+  description: string;
+  helper: string;
+  photos: PhotoState[];
+  onSelect: (files: FileList | null | undefined) => void;
+  onClear: (index: number) => void;
+  onExpand: (index: number) => void;
+}) {
+  return (
+    <Card className={cn("overflow-hidden", photos.length ? "border-cyan/20" : "border-mint/20 bg-mint/5")}>
+      <div className="flex items-center gap-3">
+        <div className="flex h-11 w-11 items-center justify-center rounded-md bg-cyan/15 text-cyan">
+          <ImagePlus className="h-5 w-5" />
+        </div>
+        <div>
+          <h2 className="font-display text-2xl font-bold">{title}</h2>
+          <p className="text-sm text-slate-400">{description}</p>
+        </div>
+      </div>
+
+      <label className="mt-5 flex min-h-32 cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-cyan/35 bg-white/[0.04] px-4 py-6 text-center transition hover:bg-white/[0.07]">
+        <Camera className="mb-3 h-7 w-7 text-cyan" />
+        <span className="font-semibold text-white">{photos.length ? "Add more spending photos" : "Choose spending photos"}</span>
+        <span className="mt-1 text-sm text-slate-400">{helper}</span>
+        <input
+          type="file"
+          accept="image/*"
+          multiple
+          className="hidden"
+          onChange={(event) => {
+            onSelect(event.target.files);
+            event.currentTarget.value = "";
+          }}
+        />
+      </label>
+
+      {photos.length ? (
+        <div className="mt-4 space-y-3">
+          {photos.map((photo, index) => (
+            <div key={`${photo.name}-${index}`} className="relative rounded-lg border border-white/10 bg-black/20 p-3">
+              <img src={photo.preview} alt={`Spending photo ${index + 1}`} className="max-h-52 w-full rounded-md object-contain" />
+              <div className="absolute right-5 top-5 flex gap-2">
+                <Button variant="secondary" onClick={() => onExpand(index)} title="Expand photo">
+                  <Maximize2 className="h-4 w-4" />
+                </Button>
+                <Button variant="secondary" onClick={() => onClear(index)} title="Remove photo">
+                  <X className="h-4 w-4" />
+                </Button>
+              </div>
+              <div className="mt-3 truncate text-sm text-slate-400">{index + 1}. {photo.name}</div>
+              {photo.status ? <div className="mt-3 rounded-md border border-cyan/20 bg-cyan/5 p-3 text-sm text-slate-300">{photo.status}</div> : null}
+              {photo.parsed ? (
+                <div className="mt-3 grid gap-2 text-xs text-slate-400">
+                  <div className="rounded-md bg-white/[0.04] p-2">OCR confidence: {Math.round(photo.parsed.confidence)}%</div>
+                  <div className="rounded-md bg-white/[0.04] p-2">Amounts found: {photo.parsed.detectedAmounts.length ? photo.parsed.detectedAmounts.join(", ") : "none"}</div>
+                  <details className="rounded-md bg-white/[0.04] p-2">
+                    <summary className="cursor-pointer text-slate-300">Text read from photo</summary>
+                    <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap font-sans text-[11px] leading-4 text-slate-400">{photo.parsed.rawText || "No readable text found."}</pre>
+                  </details>
+                </div>
+              ) : null}
+            </div>
+          ))}
         </div>
       ) : null}
     </Card>
