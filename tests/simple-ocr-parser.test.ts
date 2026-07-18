@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { parseTransactionPhotoText } from "@/lib/ocr/simple-transaction-parser";
+
+describe("simple transaction OCR parser", () => {
+  it("extracts date, MYR amount, app rate, cashback, and fees from transaction text", () => {
+    const parsed = parseTransactionPhotoText(`
+      ether.fi Card
+      Transaction date 2026-07-13
+      Merchant spend RM402.00
+      Exchange rate 4.02 MYR / USD
+      Cashback USD 12.00
+      Network fee USD 0.30
+    `, 88);
+
+    expect(parsed.date).toBe("2026-07-13");
+    expect(parsed.myrAmount).toBeCloseTo(402);
+    expect(parsed.appMyrPerUsd).toBeCloseTo(4.02);
+    expect(parsed.cashbackUsd).toBeCloseTo(12);
+    expect(parsed.networkFeeUsd).toBeCloseTo(0.3);
+    expect(parsed.confidence).toBe(88);
+  });
+
+  it("extracts day-month-year dates", () => {
+    const parsed = parseTransactionPhotoText("Wise transfer 13/07/2026 RM5100 fee RM30.92 rate 4.12", 70);
+    expect(parsed.date).toBe("2026-07-13");
+    expect(parsed.conversionFeeMyr).toBeCloseTo(30.92);
+    expect(parsed.detectedRates).toContain(4.12);
+  });
+
+  it("extracts funding conversion amounts with suffix currencies", () => {
+    const parsed = parseTransactionPhotoText(`
+      Wise
+      You paid 4,150.00 MYR
+      Recipient gets 1,000.00 USD
+      Total paid 4,150.00 MYR
+      Exchange rate 4.15 MYR/USD
+    `, 81);
+
+    expect(parsed.fundingMyrPaid).toBeCloseTo(4150);
+    expect(parsed.fundingUsdReceived).toBeCloseTo(1000);
+    expect(parsed.detectedAmounts).toContain("MYR 4,150.00");
+    expect(parsed.detectedAmounts).toContain("USD 1,000.00");
+  });
+
+  it("prefers converted-to USD over generic To USD labels", () => {
+    const parsed = parseTransactionPhotoText(`
+      Moved
+      To USD
+      88 General
+      Transaction details
+      Converted from 3,000 MYR
+      Fee 18.19 MYR
+      Exchange rate 1MYR = 0.2457 USD
+      Converted to 732.63 USD
+      Completed Tuesday, 30 June 2026
+    `, 87);
+
+    expect(parsed.fundingMyrPaid).toBeCloseTo(3000);
+    expect(parsed.conversionFeeMyr).toBeCloseTo(18.19);
+    expect(parsed.fundingUsdReceived).toBeCloseTo(732.63);
+  });
+
+  it("extracts the July 11 screenshot style text", () => {
+    const parsed = parseTransactionPhotoText(`
+      RESTORAN HWA WEI XUAN -$31.08 Jul 11, 8:38 PM
+      Cashback Base +$0.62
+      Merchant charge MYR 124.30
+      Exchange rate $1 = MYR 4.00
+      Your total $31.08
+    `, 92);
+
+    expect(parsed.date).toBe("2026-07-11");
+    expect(parsed.myrAmount).toBeCloseTo(124.3);
+    expect(parsed.cashbackUsd).toBeCloseTo(0.62);
+    expect(parsed.appMyrPerUsd).toBeCloseTo(4);
+  });
+});

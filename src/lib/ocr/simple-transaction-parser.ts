@@ -1,0 +1,178 @@
+import { toNumber } from "@/lib/finance/simple-calculator";
+
+export type ParsedTransactionPhoto = {
+  date?: string;
+  myrAmount?: number;
+  usdDeducted?: number;
+  fundingMyrPaid?: number;
+  fundingUsdReceived?: number;
+  appMyrPerUsd?: number;
+  cashbackUsd?: number;
+  fixedTransferFeeUsd?: number;
+  networkFeeUsd?: number;
+  conversionFeeMyr?: number;
+  note?: string;
+  rawText: string;
+  confidence: number;
+  detectedRates: number[];
+  detectedAmounts: string[];
+};
+
+function normalizeText(text: string) {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function parseDate(text: string) {
+  const iso = text.match(/\b(20\d{2})[-/.](0?[1-9]|1[0-2])[-/.](0?[1-9]|[12]\d|3[01])\b/);
+  if (iso) {
+    const [, year, month, day] = iso;
+    return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+  }
+
+  const dmy = text.match(/\b(0?[1-9]|[12]\d|3[01])[-/.](0?[1-9]|1[0-2])[-/.](20\d{2})\b/);
+  if (dmy) {
+    const [, day, month, year] = dmy;
+    return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+  }
+
+  const monthNames: Record<string, string> = {
+    jan: "01",
+    january: "01",
+    feb: "02",
+    february: "02",
+    mar: "03",
+    march: "03",
+    apr: "04",
+    april: "04",
+    may: "05",
+    jun: "06",
+    june: "06",
+    jul: "07",
+    july: "07",
+    aug: "08",
+    august: "08",
+    sep: "09",
+    sept: "09",
+    september: "09",
+    oct: "10",
+    october: "10",
+    nov: "11",
+    november: "11",
+    dec: "12",
+    december: "12"
+  };
+  const named = text.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+([0-9]{1,2})(?:,\s*(20\d{2}))?\b/i);
+  if (named) {
+    const [, monthName, day, year] = named;
+    const currentYear = new Date().getFullYear();
+    return `${year ?? currentYear}-${monthNames[monthName.toLowerCase()]}-${day.padStart(2, "0")}`;
+  }
+
+  return undefined;
+}
+
+function nearbyAmount(text: string, keywords: string[], currency: "myr" | "usd") {
+  const escaped = keywords.join("|");
+  const symbol = currency === "myr" ? "(?:RM|MYR)" : "(?:US\\$|USD|USDT|USDC|\\$)";
+  const after = new RegExp(`(?:${escaped})[^\\d]{0,35}${symbol}\\s*([0-9][0-9,.]*)`, "i");
+  const before = new RegExp(`${symbol}\\s*([0-9][0-9,.]*)[^A-Za-z0-9]{0,35}(?:${escaped})`, "i");
+  const suffixAfter = new RegExp(`(?:${escaped})[^\\d]{0,35}([0-9][0-9,.]*)\\s*${symbol}`, "i");
+  const suffixBefore = new RegExp(`([0-9][0-9,.]*)\\s*${symbol}[^A-Za-z0-9]{0,35}(?:${escaped})`, "i");
+  const match = text.match(after) ?? text.match(before) ?? text.match(suffixAfter) ?? text.match(suffixBefore);
+  if (!match) return undefined;
+  const value = toNumber(match[1]);
+  return value > 0 ? value : undefined;
+}
+
+function allCurrencyAmounts(text: string) {
+  const prefix = Array.from(text.matchAll(/\b(RM|MYR|US\$|USD|USDT|USDC|\$)\s*[-+]?([0-9][0-9,.]*)/gi)).map((match) => `${match[1]} ${match[2]}`);
+  const suffix = Array.from(text.matchAll(/\b[-+]?([0-9][0-9,.]*)\s*(MYR|USD|USDT|USDC)\b/gi)).map((match) => `${match[2]} ${match[1]}`);
+  return Array.from(new Set([...prefix, ...suffix]));
+}
+
+function parseRates(text: string) {
+  const rateMatches = Array.from(text.matchAll(/\b([3-6]\.\d{2,6})\b/g))
+    .map((match) => Number(match[1]))
+    .filter((rate) => Number.isFinite(rate));
+  return Array.from(new Set(rateMatches));
+}
+
+function guessMyrAmount(text: string) {
+  const direct = nearbyAmount(text, ["merchant charge", "merchant purchase", "purchase", "amount", "paid", "spend", "spent", "transaction", "merchant", "deducted", "total"], "myr");
+  if (direct) return direct;
+  const match = text.match(/\b(?:RM|MYR)\s*([0-9][0-9,.]*)/i);
+  const value = match ? toNumber(match[1]) : 0;
+  return value > 0 ? value : undefined;
+}
+
+function guessFundingMyrPaid(text: string) {
+  return nearbyAmount(text, ["you pay", "you paid", "paid", "send", "you send", "from", "total paid", "total to pay", "source amount", "debit", "fund"], "myr");
+}
+
+function guessFundingUsdReceived(text: string) {
+  const direct = nearbyAmount(text, ["converted to", "you receive", "you received", "received", "recipient gets", "recipient receives", "gets", "receive", "funded", "credited"], "usd");
+  if (direct) return direct;
+  const usdAmounts = Array.from(text.matchAll(/\b(?:US\$|USD|USDT|USDC|\$)\s*[-+]?([0-9][0-9,.]*)|[-+]?([0-9][0-9,.]*)\s*(?:USD|USDT|USDC)\b/gi))
+    .map((match) => toNumber(match[1] ?? match[2]))
+    .filter((value) => value > 1);
+  return usdAmounts.length ? Math.max(...usdAmounts) : undefined;
+}
+
+function guessCashback(text: string) {
+  return nearbyAmount(text, ["cashback", "reward", "rewards"], "usd");
+}
+
+function guessUsdDeducted(text: string, cashbackUsd?: number) {
+  const direct = nearbyAmount(text, ["your total", "total", "deducted", "charged", "transaction amount", "amount", "spent"], "usd");
+  if (direct && direct !== cashbackUsd) return direct;
+  const usdAmounts = Array.from(text.matchAll(/\b(?:US\$|USD|USDT|USDC|\$)\s*[-+]?([0-9][0-9,.]*)|[-+]?([0-9][0-9,.]*)\s*(?:USD|USDT|USDC)\b/gi))
+    .map((match) => toNumber(match[1] ?? match[2]))
+    .filter((value) => value > 0 && value !== cashbackUsd && (!cashbackUsd || value > cashbackUsd));
+  return usdAmounts.length ? Math.max(...usdAmounts) : undefined;
+}
+
+function guessUsdFee(text: string) {
+  return nearbyAmount(text, ["fee", "transfer fee", "network fee", "withdrawal fee"], "usd");
+}
+
+function guessMyrFee(text: string) {
+  return nearbyAmount(text, ["fee", "conversion fee"], "myr");
+}
+
+export function parseTransactionPhotoText(rawText: string, confidence = 0): ParsedTransactionPhoto {
+  const text = normalizeText(rawText);
+  const detectedRates = parseRates(text);
+  const lower = text.toLowerCase();
+  const platform =
+    lower.includes("ether.fi") || lower.includes("etherfi") ? "ether.fi" :
+    lower.includes("plasma") ? "Plasma" :
+    lower.includes("wise") ? "Wise" :
+    lower.includes("binance") ? "Binance" :
+    "transaction";
+
+  const usdFee = guessUsdFee(text);
+  const cashbackUsd = guessCashback(text);
+  const fundingMyrPaid = guessFundingMyrPaid(text);
+  const fundingUsdReceived = guessFundingUsdReceived(text);
+  const myrAmount = guessMyrAmount(text);
+  const usdDeducted = guessUsdDeducted(text, cashbackUsd);
+  const derivedRate = myrAmount && usdDeducted ? myrAmount / usdDeducted : undefined;
+
+  return {
+    date: parseDate(text),
+    myrAmount,
+    usdDeducted,
+    fundingMyrPaid,
+    fundingUsdReceived,
+    appMyrPerUsd: derivedRate ?? detectedRates[0],
+    cashbackUsd,
+    fixedTransferFeeUsd: usdFee,
+    networkFeeUsd: lower.includes("network") ? usdFee : undefined,
+    conversionFeeMyr: guessMyrFee(text),
+    note: `${platform} screenshot`,
+    rawText,
+    confidence,
+    detectedRates,
+    detectedAmounts: allCurrencyAmounts(text)
+  };
+}
