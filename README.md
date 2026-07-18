@@ -1,6 +1,6 @@
-# Flowback
+# Cashback Lens
 
-Flowback is a production-ready Next.js app for calculating the real profit behind two cashback routes:
+Cashback Lens is a production-ready Next.js app for calculating the real profit behind two cashback routes:
 
 - Plasma One Core: `MYR -> Wise -> Lead Bank -> Plasma One`
 - ether.fi Core: `Plasma One -> Binance -> ether.fi`

@@ -309,9 +309,9 @@ export function SimpleFlowbackCalculator() {
     <main className="mx-auto min-h-screen max-w-6xl px-4 py-6">
       <header className="flex flex-col justify-between gap-5 pb-6 md:flex-row md:items-end">
         <div className="flex items-center gap-5">
-          <img src="/flowback-logo.png" alt="Flowback logo" className="h-16 w-16 rounded-[20px] object-cover shadow-glow" />
+          <img src="/flowback-logo.png" alt="Cashback Lens logo" className="h-16 w-16 rounded-[20px] object-cover shadow-glow" />
           <div>
-            <h1 className="font-display text-4xl font-bold leading-tight text-white">Flowback</h1>
+            <h1 className="font-display text-4xl font-bold leading-tight text-white">Cashback Lens</h1>
             <p className="mt-1 text-lg text-slate-500">Upload funding + spending photos to see your real cashback.</p>
           </div>
         </div>

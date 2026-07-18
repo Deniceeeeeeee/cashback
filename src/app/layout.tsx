@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Flowback",
+  title: "Cashback Lens",
   description: "See what your cashback really earned."
 };
 

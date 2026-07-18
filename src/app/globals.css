@@ -1,11 +1,14 @@
+@import url("https://fonts.googleapis.com/css2?family=Londrina+Solid:wght@100;300;400;900&display=swap");
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 :root {
   color-scheme: dark;
-  --font-inter: Inter, ui-sans-serif, system-ui, sans-serif;
-  --font-space-grotesk: "Space Grotesk", Inter, ui-sans-serif, system-ui, sans-serif;
+  --font-londrina-solid: "Londrina Solid", ui-sans-serif, system-ui, sans-serif;
+  --font-inter: var(--font-londrina-solid);
+  --font-space-grotesk: var(--font-londrina-solid);
 }
 
 * {
@@ -20,11 +23,25 @@ body {
 }
 
 body {
+  font-family: var(--font-londrina-solid);
   background:
     radial-gradient(circle at 20% 8%, rgba(85, 230, 255, 0.14), transparent 28rem),
     radial-gradient(circle at 78% 4%, rgba(139, 92, 246, 0.16), transparent 25rem),
     radial-gradient(circle at 55% 85%, rgba(125, 248, 201, 0.08), transparent 28rem),
     #070a13;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+button,
+input,
+textarea,
+select {
+  font-family: var(--font-londrina-solid);
 }
 
 body::before {

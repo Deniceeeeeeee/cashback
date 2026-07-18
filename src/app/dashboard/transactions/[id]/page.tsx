@@ -34,7 +34,7 @@ export default async function TransactionDetailPage({ params }: { params: Promis
       <Card className="mt-5">
         <h2 className="font-display text-2xl font-bold">Calculation explanation</h2>
         <p className="mt-3 text-sm leading-6 text-slate-400">
-          Flowback treats the purchase itself as normal spending. Profit only includes realized cashback and gains, minus visible fees, hidden FX losses, network wear, token price losses, conversion losses, and manual costs. Unsold rewards remain unrealized until conversion data is added.
+          Cashback Lens treats the purchase itself as normal spending. Profit only includes realized cashback and gains, minus visible fees, hidden FX losses, network wear, token price losses, conversion losses, and manual costs. Unsold rewards remain unrealized until conversion data is added.
         </p>
       </Card>
     </main>
