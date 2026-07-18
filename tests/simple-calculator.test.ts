@@ -51,4 +51,20 @@ describe("simple Flowback funding-rate calculator", () => {
     expect(result.netCashbackProfitMyr).toBeCloseTo(24);
     expect(result.actualCashbackRate).toBeCloseTo(24 / 412);
   });
+
+  it("adds referral benefit percentage on top of real cashback", () => {
+    const result = calculateSimpleCashback({
+      fundingMyrPaid: 4150,
+      fundingUsdReceived: 1000,
+      merchantMyrAmount: 412,
+      usdDeducted: 102,
+      cashbackUsd: 3.06,
+      referralBenefitPct: 1
+    });
+
+    expect(result.referralBenefitMyr).toBeCloseTo(4.12);
+    expect(result.totalCashbackValueMyr).toBeCloseTo(16.819);
+    expect(result.baseActualCashbackRate).toBeCloseTo(0.0034, 3);
+    expect(result.actualCashbackRate).toBeCloseTo(result.baseActualCashbackRate + 0.01);
+  });
 });

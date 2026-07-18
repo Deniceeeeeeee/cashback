@@ -18,6 +18,7 @@ type SavedRecord = {
   merchantMyrAmount: number;
   usdDeducted: number;
   cashbackUsd: number;
+  referralBenefitPct: number;
   fixedTransferFeeUsd: number;
   networkFeeUsd: number;
   otherFeeUsd: number;
@@ -74,6 +75,7 @@ function emptyForm() {
     merchantMyrAmount: "",
     usdDeducted: "",
     cashbackUsd: "",
+    referralBenefitPct: "0",
     fixedTransferFeeUsd: "0",
     extraFeesUsd: "0",
     feeRemark: ""
@@ -156,6 +158,7 @@ export function SimpleFlowbackCalculator() {
     merchantMyrAmount: toNumber(form.merchantMyrAmount),
     usdDeducted: toNumber(form.usdDeducted),
     cashbackUsd: toNumber(form.cashbackUsd),
+    referralBenefitPct: toNumber(form.referralBenefitPct),
     fixedTransferFeeUsd: toNumber(form.fixedTransferFeeUsd),
     networkFeeUsd: 0,
     otherFeeUsd: toNumber(form.extraFeesUsd)
@@ -167,7 +170,7 @@ export function SimpleFlowbackCalculator() {
     return monthRecords.reduce(
       (summary, record) => {
         const item = calculateSimpleCashback(record);
-        summary.cashbackValue += item.cashbackValueMyr;
+        summary.cashbackValue += item.totalCashbackValueMyr;
         summary.cost += item.totalFxAndFeeCostMyr;
         summary.net += item.netCashbackProfitMyr;
         summary.spend += record.merchantMyrAmount;
@@ -359,7 +362,7 @@ export function SimpleFlowbackCalculator() {
   }
 
   function exportCsv() {
-    const header = ["date", "funding_myr_paid", "funding_usd_received", "merchant_myr_amount", "usd_deducted", "cashback_usd", "money_spent_myr", "funding_rate", "actual_purchase_cost_myr", "fx_fee_cost_myr", "cashback_value_myr", "net_profit_myr", "actual_cashback_rate", "fee_remark", "note"];
+    const header = ["date", "funding_myr_paid", "funding_usd_received", "merchant_myr_amount", "usd_deducted", "cashback_usd", "referral_benefit_pct", "money_spent_myr", "funding_rate", "actual_purchase_cost_myr", "fx_fee_cost_myr", "cashback_value_myr", "referral_benefit_myr", "total_cashback_value_myr", "net_profit_myr", "actual_cashback_rate", "fee_remark", "note"];
     const rows = records.map((record) => {
       const item = calculateSimpleCashback(record);
       return [
@@ -369,11 +372,14 @@ export function SimpleFlowbackCalculator() {
         record.merchantMyrAmount,
         record.usdDeducted,
         record.cashbackUsd,
+        record.referralBenefitPct ?? 0,
         record.merchantMyrAmount,
         item.fundingRateMyrPerUsd.toFixed(6),
         item.actualPurchaseCostMyr.toFixed(6),
         item.totalFxAndFeeCostMyr.toFixed(6),
         item.cashbackValueMyr.toFixed(6),
+        item.referralBenefitMyr.toFixed(6),
+        item.totalCashbackValueMyr.toFixed(6),
         item.netCashbackProfitMyr.toFixed(6),
         (item.actualCashbackRate * 100).toFixed(6),
         record.feeRemark,
@@ -488,7 +494,7 @@ export function SimpleFlowbackCalculator() {
             <Field label="Merchant purchase amount (MYR)" value={form.merchantMyrAmount} onChange={(value) => update("merchantMyrAmount", value)} />
             <Field label="USD deducted by card" value={form.usdDeducted} onChange={(value) => update("usdDeducted", value)} />
             <Field label="Cashback received or expected (USD)" value={form.cashbackUsd} onChange={(value) => update("cashbackUsd", value)} />
-            <Field label="Extra transfer/deposit fee (USD)" value={form.fixedTransferFeeUsd} onChange={(value) => update("fixedTransferFeeUsd", value)} />
+            <Field label="Referral benefit (%)" value={form.referralBenefitPct} placeholder="Example: 1" onChange={(value) => update("referralBenefitPct", value)} />
             <Field label="Other fees total (USD)" value={form.extraFeesUsd} onChange={(value) => update("extraFeesUsd", value)} />
             <Field label="Fee remarks" value={form.feeRemark} placeholder="Example: network fee $0.30" onChange={(value) => update("feeRemark", value)} />
           </div>
@@ -511,6 +517,8 @@ export function SimpleFlowbackCalculator() {
             <div className="mt-4 space-y-3 text-sm">
               <Breakdown label="Real funding rate" value={`${result.fundingRateMyrPerUsd.toFixed(4)} MYR/USD`} />
               <Breakdown label="Cashback value" value={formatMyr(result.cashbackValueMyr)} tone="good" />
+              <Breakdown label="Referral benefit" value={`${formatMyr(result.referralBenefitMyr)} (${toNumber(form.referralBenefitPct).toFixed(2)}%)`} tone="good" />
+              <Breakdown label="Total cashback value" value={formatMyr(result.totalCashbackValueMyr)} tone="good" />
               <Breakdown label="Actual purchase cost" value={formatMyr(result.actualPurchaseCostMyr)} />
               <Breakdown label={result.totalFxAndFeeCostMyr >= 0 ? "FX + fee cost" : "FX/fee gain"} value={formatMyr(Math.abs(result.totalFxAndFeeCostMyr))} tone={result.totalFxAndFeeCostMyr >= 0 ? "bad" : "good"} />
               <Breakdown label="Net cashback earned" value={formatMyr(result.netCashbackProfitMyr)} tone={result.netCashbackProfitMyr >= 0 ? "good" : "bad"} />
@@ -790,6 +798,8 @@ function MonthlyRecords({
                     <Breakdown label="USD deducted" value={formatUsd(record.usdDeducted)} />
                     <Breakdown label="Cashback USD" value={formatUsd(record.cashbackUsd)} tone="good" />
                     <Breakdown label="Cashback value" value={formatMyr(item.cashbackValueMyr)} tone="good" />
+                    <Breakdown label="Referral benefit" value={`${formatMyr(item.referralBenefitMyr)} (${(record.referralBenefitPct ?? 0).toFixed(2)}%)`} tone="good" />
+                    <Breakdown label="Total cashback value" value={formatMyr(item.totalCashbackValueMyr)} tone="good" />
                     <Breakdown label="FX + fee cost" value={formatMyr(item.totalFxAndFeeCostMyr)} tone={item.totalFxAndFeeCostMyr >= 0 ? "bad" : "good"} />
                     <Breakdown label="Visible fees" value={formatUsd(item.visibleFeesUsd)} tone={item.visibleFeesUsd > 0 ? "bad" : undefined} />
                     <Breakdown label="Net cashback earned" value={formatMyr(item.netCashbackProfitMyr)} tone={item.netCashbackProfitMyr >= 0 ? "good" : "bad"} />

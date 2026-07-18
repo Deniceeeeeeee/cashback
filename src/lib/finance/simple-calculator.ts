@@ -6,6 +6,7 @@ export type SimpleFeeInput = {
   merchantMyrAmount: number;
   usdDeducted: number;
   cashbackUsd: number;
+  referralBenefitPct?: number;
   fixedTransferFeeUsd?: number;
   networkFeeUsd?: number;
   otherFeeUsd?: number;
@@ -17,8 +18,11 @@ export type SimpleFeeResult = {
   actualPurchaseCostMyr: number;
   totalFxAndFeeCostMyr: number;
   cashbackValueMyr: number;
+  referralBenefitMyr: number;
+  totalCashbackValueMyr: number;
   netCashbackProfitMyr: number;
   advertisedCashbackRate: number;
+  baseActualCashbackRate: number;
   actualCashbackRate: number;
   extraFeesUsd: number;
   extraFeesMyr: number;
@@ -40,6 +44,8 @@ export function calculateSimpleCashback(input: SimpleFeeInput): SimpleFeeResult 
   const merchantMyrAmount = clean(input.merchantMyrAmount);
   const usdDeducted = clean(input.usdDeducted);
   const cashbackUsd = clean(input.cashbackUsd);
+  const referralBenefitPct = clean(input.referralBenefitPct);
+  const referralBenefitRate = referralBenefitPct / 100;
   const extraFeesUsd = clean(input.fixedTransferFeeUsd) + clean(input.networkFeeUsd) + clean(input.otherFeeUsd);
 
   const fundingRateMyrPerUsd = fundingUsdReceived > 0 ? fundingMyrPaid / fundingUsdReceived : 0;
@@ -48,8 +54,11 @@ export function calculateSimpleCashback(input: SimpleFeeInput): SimpleFeeResult 
   const actualPurchaseCostMyr = (usdDeducted + extraFeesUsd) * fundingRateMyrPerUsd;
   const totalFxAndFeeCostMyr = actualPurchaseCostMyr - merchantMyrAmount;
   const cashbackValueMyr = cashbackUsd * fundingRateMyrPerUsd;
-  const netCashbackProfitMyr = cashbackValueMyr - totalFxAndFeeCostMyr;
+  const referralBenefitMyr = merchantMyrAmount * referralBenefitRate;
+  const totalCashbackValueMyr = cashbackValueMyr + referralBenefitMyr;
+  const netCashbackProfitMyr = totalCashbackValueMyr - totalFxAndFeeCostMyr;
   const advertisedCashbackRate = usdDeducted > 0 ? cashbackUsd / usdDeducted : 0;
+  const baseActualCashbackRate = merchantMyrAmount > 0 ? (cashbackValueMyr - totalFxAndFeeCostMyr) / merchantMyrAmount : 0;
   const actualCashbackRate = merchantMyrAmount > 0 ? netCashbackProfitMyr / merchantMyrAmount : 0;
   const netCashbackUsdEquivalent = fundingRateMyrPerUsd > 0 ? netCashbackProfitMyr / fundingRateMyrPerUsd : 0;
 
@@ -62,8 +71,11 @@ export function calculateSimpleCashback(input: SimpleFeeInput): SimpleFeeResult 
     actualPurchaseCostMyr,
     totalFxAndFeeCostMyr,
     cashbackValueMyr,
+    referralBenefitMyr,
+    totalCashbackValueMyr,
     netCashbackProfitMyr,
     advertisedCashbackRate,
+    baseActualCashbackRate,
     actualCashbackRate,
     extraFeesUsd,
     extraFeesMyr,
