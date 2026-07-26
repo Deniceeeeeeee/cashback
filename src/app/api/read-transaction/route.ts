@@ -1,22 +1,40 @@
 import { NextResponse } from "next/server";
-import { execFile } from "child_process";
 import { randomUUID } from "crypto";
 import { mkdtemp, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import path from "path";
-import { promisify } from "util";
+import { createWorker } from "tesseract.js";
 import { parseTransactionPhotoText } from "@/lib/ocr/simple-transaction-parser";
 
 export const runtime = "nodejs";
 
 const allowedTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
-const ocrTimeoutMs = 45_000;
-const execFileAsync = promisify(execFile);
+const tesseractWorkerPath = path.join(process.cwd(), "node_modules", "tesseract.js", "src", "worker-script", "node", "index.js");
+const tesseractCorePath = path.join(process.cwd(), "node_modules", "tesseract.js-core");
 
 function extensionForType(type: string) {
   if (type === "image/png") return "png";
   if (type === "image/webp") return "webp";
   return "jpg";
+}
+
+async function readImageText(imagePath: string) {
+  const worker = await createWorker("eng", 1, {
+    workerPath: tesseractWorkerPath,
+    langPath: path.join(process.cwd(), "ocr-data"),
+    corePath: tesseractCorePath,
+    cachePath: tmpdir()
+  });
+
+  try {
+    const result = await worker.recognize(imagePath);
+    return {
+      text: result.data.text,
+      confidence: result.data.confidence
+    };
+  } finally {
+    await worker.terminate();
+  }
 }
 
 export async function POST(request: Request) {
@@ -42,12 +60,7 @@ export async function POST(request: Request) {
     const imagePath = path.join(dir, `${randomUUID()}.${extensionForType(file.type)}`);
     try {
       await writeFile(imagePath, bytes);
-      const { stdout } = await execFileAsync(
-        process.execPath,
-        [path.join(process.cwd(), "scripts/ocr-image.cjs"), imagePath],
-        { cwd: process.cwd(), timeout: ocrTimeoutMs, maxBuffer: 1024 * 1024 * 4 }
-      );
-      const result = JSON.parse(stdout) as { text: string; confidence: number };
+      const result = await readImageText(imagePath);
       const parsed = parseTransactionPhotoText(result.text, result.confidence);
       return NextResponse.json({ parsed, temporaryFileDeleted: true });
     } finally {

@@ -112,6 +112,7 @@ function guessFundingMyrPaid(text: string) {
 function guessFundingUsdReceived(text: string) {
   const direct = nearbyAmount(text, ["converted to", "you receive", "you received", "received", "recipient gets", "recipient receives", "gets", "receive", "funded", "credited"], "usd");
   if (direct) return direct;
+  if (!/\b(converted|receive|received|recipient|funded|credited|moved|to\s+usd)\b/i.test(text)) return undefined;
   const usdAmounts = Array.from(text.matchAll(/\b(?:US\$|USD|USDT|USDC|\$)\s*[-+]?([0-9][0-9,.]*)|[-+]?([0-9][0-9,.]*)\s*(?:USD|USDT|USDC)\b/gi))
     .map((match) => toNumber(match[1] ?? match[2]))
     .filter((value) => value > 1);
@@ -129,6 +130,21 @@ function guessUsdDeducted(text: string, cashbackUsd?: number) {
     .map((match) => toNumber(match[1] ?? match[2]))
     .filter((value) => value > 0 && value !== cashbackUsd && (!cashbackUsd || value > cashbackUsd));
   return usdAmounts.length ? Math.max(...usdAmounts) : undefined;
+}
+
+function repairUsdAmountFromMyrPair(myrAmount?: number, usdAmount?: number) {
+  if (!myrAmount || !usdAmount) return usdAmount;
+
+  const currentRate = myrAmount / usdAmount;
+  if (currentRate >= 3 && currentRate <= 6) return usdAmount;
+
+  for (let thousands = 1; thousands <= 20; thousands += 1) {
+    const candidate = usdAmount + thousands * 1000;
+    const candidateRate = myrAmount / candidate;
+    if (candidateRate >= 3 && candidateRate <= 6) return candidate;
+  }
+
+  return usdAmount;
 }
 
 function guessUsdFee(text: string) {
@@ -155,7 +171,7 @@ export function parseTransactionPhotoText(rawText: string, confidence = 0): Pars
   const fundingMyrPaid = guessFundingMyrPaid(text);
   const fundingUsdReceived = guessFundingUsdReceived(text);
   const myrAmount = guessMyrAmount(text);
-  const usdDeducted = guessUsdDeducted(text, cashbackUsd);
+  const usdDeducted = repairUsdAmountFromMyrPair(myrAmount, guessUsdDeducted(text, cashbackUsd));
   const derivedRate = myrAmount && usdDeducted ? myrAmount / usdDeducted : undefined;
 
   return {

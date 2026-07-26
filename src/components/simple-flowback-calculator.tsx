@@ -53,7 +53,7 @@ type PhotoState = {
   parsed: PhotoParseResult | null;
 };
 
-const storageKey = "true-cashback-simple-records-v4";
+const storageKey = "true-cashback-simple-records-v5";
 
 const emptyPhoto: PhotoState = {
   name: "",
@@ -104,6 +104,36 @@ function subtractNumberText(currentValue: string, nextValue: number | undefined)
   if (!nextValue) return currentValue;
   const nextTotal = Math.max(0, toNumber(currentValue) - nextValue);
   return nextTotal > 0 ? String(Number(nextTotal.toFixed(2))) : "";
+}
+
+function confirmedAmounts(parsed: PhotoParseResult, kind: PhotoKind) {
+  const items =
+    kind === "funding"
+      ? [
+          parsed.fundingMyrPaid ? `MYR paid ${formatMyr(parsed.fundingMyrPaid)}` : "",
+          parsed.fundingUsdReceived ? `USD received ${formatUsd(parsed.fundingUsdReceived)}` : "",
+          parsed.conversionFeeMyr ? `Fee ${formatMyr(parsed.conversionFeeMyr)}` : ""
+        ]
+      : [
+          parsed.myrAmount ? `Spent ${formatMyr(parsed.myrAmount)}` : "",
+          parsed.usdDeducted ? `USD deducted ${formatUsd(parsed.usdDeducted)}` : "",
+          parsed.cashbackUsd ? `Cashback ${formatUsd(parsed.cashbackUsd)}` : "",
+          parsed.fixedTransferFeeUsd ? `Fee ${formatUsd(parsed.fixedTransferFeeUsd)}` : "",
+          parsed.networkFeeUsd ? `Network fee ${formatUsd(parsed.networkFeeUsd)}` : ""
+        ];
+
+  const summary = items.filter(Boolean).join(", ");
+  return summary || (parsed.detectedAmounts.length ? parsed.detectedAmounts.join(", ") : "none");
+}
+
+function spendingInputFromParsed(parsed: PhotoParseResult, fallbackDate: string, fallbackNote: string) {
+  return {
+    date: parsed.date ?? fallbackDate,
+    note: parsed.note ?? fallbackNote,
+    merchantMyrAmount: parsed.myrAmount ?? 0,
+    usdDeducted: parsed.usdDeducted ?? 0,
+    cashbackUsd: parsed.cashbackUsd ?? 0
+  };
 }
 
 export function SimpleFlowbackCalculator() {
@@ -231,16 +261,43 @@ export function SimpleFlowbackCalculator() {
   }
 
   function saveRecord() {
-    const record: SavedRecord = {
-      id: crypto.randomUUID(),
-      date: form.date,
-      note: form.note,
-      ...currentInput,
-      feeRemark: form.feeRemark,
-      createdAt: new Date().toISOString()
+    const parsedSpending = spendingPhotos
+      .map((photo) => photo.parsed)
+      .filter((parsed): parsed is PhotoParseResult => Boolean(parsed && (parsed.myrAmount || parsed.usdDeducted || parsed.cashbackUsd)));
+    const createdAt = new Date().toISOString();
+    const funding = {
+      fundingMyrPaid: currentInput.fundingMyrPaid,
+      fundingUsdReceived: currentInput.fundingUsdReceived,
+      referralBenefitPct: currentInput.referralBenefitPct
     };
-    setRecords((current) => [record, ...current]);
-    setMonth(record.date.slice(0, 7));
+    const feeTotalUsd = currentInput.fixedTransferFeeUsd + currentInput.otherFeeUsd;
+    const parsedUsdTotal = parsedSpending.reduce((sum, parsed) => sum + (parsed.usdDeducted ?? 0), 0);
+    const recordsToSave = parsedSpending.length
+      ? parsedSpending.map((parsed) => {
+          const spending = spendingInputFromParsed(parsed, form.date, form.note);
+          const feeShareUsd = parsedUsdTotal > 0 ? feeTotalUsd * (spending.usdDeducted / parsedUsdTotal) : 0;
+          return {
+            id: crypto.randomUUID(),
+            ...funding,
+            ...spending,
+            fixedTransferFeeUsd: 0,
+            networkFeeUsd: 0,
+            otherFeeUsd: Number(feeShareUsd.toFixed(2)),
+            feeRemark: form.feeRemark,
+            createdAt
+          };
+        })
+      : [{
+          id: crypto.randomUUID(),
+          date: form.date,
+          note: form.note,
+          ...currentInput,
+          feeRemark: form.feeRemark,
+          createdAt
+        }];
+
+    setRecords((current) => [...recordsToSave, ...current]);
+    setMonth(recordsToSave[0].date.slice(0, 7));
     setForm(emptyForm());
     clearPhoto("funding");
     clearAllSpendingPhotos();
@@ -500,7 +557,7 @@ export function SimpleFlowbackCalculator() {
           </div>
 
           <div className="mt-5 flex flex-col gap-3 sm:flex-row">
-            <Button onClick={saveRecord}>Save this transaction</Button>
+            <Button onClick={saveRecord}>Save transaction(s)</Button>
             <Button variant="secondary" onClick={exportCsv} disabled={!records.length}><Download className="h-4 w-4" /> Export CSV</Button>
           </div>
         </Card>
@@ -592,7 +649,7 @@ function PhotoUploadCard({
       {photo.parsed ? (
         <div className="mt-3 grid gap-2 text-xs text-slate-400">
           <div className="rounded-md bg-white/[0.04] p-2">OCR confidence: {Math.round(photo.parsed.confidence)}%</div>
-          <div className="rounded-md bg-white/[0.04] p-2">Amounts found: {photo.parsed.detectedAmounts.length ? photo.parsed.detectedAmounts.join(", ") : "none"}</div>
+          <div className="rounded-md bg-white/[0.04] p-2">Amounts found: {confirmedAmounts(photo.parsed, "funding")}</div>
           <details className="rounded-md bg-white/[0.04] p-2">
             <summary className="cursor-pointer text-slate-300">Text read from photo</summary>
             <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap font-sans text-[11px] leading-4 text-slate-400">{photo.parsed.rawText || "No readable text found."}</pre>
@@ -666,7 +723,7 @@ function SpendingUploadCard({
               {photo.parsed ? (
                 <div className="mt-3 grid gap-2 text-xs text-slate-400">
                   <div className="rounded-md bg-white/[0.04] p-2">OCR confidence: {Math.round(photo.parsed.confidence)}%</div>
-                  <div className="rounded-md bg-white/[0.04] p-2">Amounts found: {photo.parsed.detectedAmounts.length ? photo.parsed.detectedAmounts.join(", ") : "none"}</div>
+                  <div className="rounded-md bg-white/[0.04] p-2">Amounts found: {confirmedAmounts(photo.parsed, "spending")}</div>
                   <details className="rounded-md bg-white/[0.04] p-2">
                     <summary className="cursor-pointer text-slate-300">Text read from photo</summary>
                     <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap font-sans text-[11px] leading-4 text-slate-400">{photo.parsed.rawText || "No readable text found."}</pre>
@@ -708,6 +765,37 @@ function Summary({ label, value, tone }: { label: string; value: string; tone?: 
   );
 }
 
+function recordToEditForm(record: SavedRecord) {
+  return {
+    date: record.date,
+    note: record.note,
+    fundingMyrPaid: String(record.fundingMyrPaid),
+    fundingUsdReceived: String(record.fundingUsdReceived),
+    merchantMyrAmount: String(record.merchantMyrAmount),
+    usdDeducted: String(record.usdDeducted),
+    cashbackUsd: String(record.cashbackUsd),
+    referralBenefitPct: String(record.referralBenefitPct ?? 0),
+    otherFeeUsd: String(record.otherFeeUsd ?? 0),
+    feeRemark: record.feeRemark
+  };
+}
+
+function editFormToRecord(record: SavedRecord, form: ReturnType<typeof recordToEditForm>): SavedRecord {
+  return {
+    ...record,
+    date: form.date,
+    note: form.note,
+    fundingMyrPaid: toNumber(form.fundingMyrPaid),
+    fundingUsdReceived: toNumber(form.fundingUsdReceived),
+    merchantMyrAmount: toNumber(form.merchantMyrAmount),
+    usdDeducted: toNumber(form.usdDeducted),
+    cashbackUsd: toNumber(form.cashbackUsd),
+    referralBenefitPct: toNumber(form.referralBenefitPct),
+    otherFeeUsd: toNumber(form.otherFeeUsd),
+    feeRemark: form.feeRemark
+  };
+}
+
 function MonthlyRecords({
   month,
   setMonth,
@@ -722,6 +810,30 @@ function MonthlyRecords({
   setRecords: Dispatch<SetStateAction<SavedRecord[]>>;
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState<ReturnType<typeof recordToEditForm> | null>(null);
+
+  function beginEdit(record: SavedRecord) {
+    setEditingId(record.id);
+    setEditForm(recordToEditForm(record));
+  }
+
+  function updateEdit(field: keyof ReturnType<typeof recordToEditForm>, value: string) {
+    setEditForm((current) => current ? { ...current, [field]: value } : current);
+  }
+
+  function discardEdit() {
+    setEditingId(null);
+    setEditForm(null);
+  }
+
+  function saveEdit(record: SavedRecord) {
+    if (!editForm) return;
+    const updated = editFormToRecord(record, editForm);
+    setRecords((current) => current.map((row) => row.id === record.id ? updated : row));
+    setEditingId(null);
+    setEditForm(null);
+  }
 
   return (
     <>
@@ -730,7 +842,12 @@ function MonthlyRecords({
           <h2 className="font-display text-2xl font-bold">Monthly records</h2>
           <p className="text-sm text-slate-400">Saved in this browser for quick tracking.</p>
         </div>
-        <Input className="sm:w-48" type="month" value={month} onChange={(event) => setMonth(event.target.value)} />
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Button variant="secondary" onClick={() => setRecords([])} disabled={!monthRecords.length}>
+            Clear records
+          </Button>
+          <Input className="sm:w-48" type="month" value={month} onChange={(event) => setMonth(event.target.value)} />
+        </div>
       </div>
 
       <div className="mb-5 grid gap-3 md:grid-cols-4">
@@ -741,10 +858,11 @@ function MonthlyRecords({
       </div>
 
       <div className="space-y-3">
-        {monthRecords.length ? monthRecords.map((record) => {
-          const item = calculateSimpleCashback(record);
-          const isExpanded = expandedId === record.id;
-          return (
+	        {monthRecords.length ? monthRecords.map((record) => {
+	          const item = calculateSimpleCashback(record);
+	          const isExpanded = expandedId === record.id;
+	          const isEditing = editingId === record.id && editForm;
+	          return (
             <Card key={record.id} className="p-0">
               <div
                 role="button"
@@ -788,24 +906,48 @@ function MonthlyRecords({
                   </span>
                 </div>
               </div>
-              {isExpanded ? (
-                <div className="border-t border-white/10 px-4 pb-4 pt-3">
-                  <div className="grid gap-3 text-sm md:grid-cols-2">
-                    <Breakdown label="MYR paid to fund" value={formatMyr(record.fundingMyrPaid)} />
-                    <Breakdown label="USD received" value={formatUsd(record.fundingUsdReceived)} />
-                    <Breakdown label="Real funding rate" value={`${item.fundingRateMyrPerUsd.toFixed(4)} MYR/USD`} />
-                    <Breakdown label="Merchant amount" value={formatMyr(record.merchantMyrAmount)} />
-                    <Breakdown label="USD deducted" value={formatUsd(record.usdDeducted)} />
-                    <Breakdown label="Cashback USD" value={formatUsd(record.cashbackUsd)} tone="good" />
-                    <Breakdown label="Cashback value" value={formatMyr(item.cashbackValueMyr)} tone="good" />
-                    <Breakdown label="Referral benefit" value={`${formatMyr(item.referralBenefitMyr)} (${(record.referralBenefitPct ?? 0).toFixed(2)}%)`} tone="good" />
-                    <Breakdown label="Total cashback value" value={formatMyr(item.totalCashbackValueMyr)} tone="good" />
-                    <Breakdown label="FX + fee cost" value={formatMyr(item.totalFxAndFeeCostMyr)} tone={item.totalFxAndFeeCostMyr >= 0 ? "bad" : "good"} />
-                    <Breakdown label="Visible fees" value={formatUsd(item.visibleFeesUsd)} tone={item.visibleFeesUsd > 0 ? "bad" : undefined} />
-                    <Breakdown label="Net cashback earned" value={formatMyr(item.netCashbackProfitMyr)} tone={item.netCashbackProfitMyr >= 0 ? "good" : "bad"} />
-                  </div>
-                </div>
-              ) : null}
+	              {isExpanded ? (
+	                <div className="border-t border-white/10 px-4 pb-4 pt-3">
+	                  {isEditing ? (
+	                    <div className="space-y-4">
+	                      <div className="grid gap-4 md:grid-cols-2">
+	                        <Field label="Spending date" type="date" value={editForm.date} onChange={(value) => updateEdit("date", value)} />
+	                        <Field label="Note" value={editForm.note} onChange={(value) => updateEdit("note", value)} />
+	                        <Field label="MYR paid to convert/fund card" value={editForm.fundingMyrPaid} onChange={(value) => updateEdit("fundingMyrPaid", value)} />
+	                        <Field label="USD received after conversion fees" value={editForm.fundingUsdReceived} onChange={(value) => updateEdit("fundingUsdReceived", value)} />
+	                        <Field label="Merchant purchase amount (MYR)" value={editForm.merchantMyrAmount} onChange={(value) => updateEdit("merchantMyrAmount", value)} />
+	                        <Field label="USD deducted by card" value={editForm.usdDeducted} onChange={(value) => updateEdit("usdDeducted", value)} />
+	                        <Field label="Cashback received or expected (USD)" value={editForm.cashbackUsd} onChange={(value) => updateEdit("cashbackUsd", value)} />
+	                        <Field label="Referral benefit (%)" value={editForm.referralBenefitPct} onChange={(value) => updateEdit("referralBenefitPct", value)} />
+	                        <Field label="Other fees total (USD)" value={editForm.otherFeeUsd} onChange={(value) => updateEdit("otherFeeUsd", value)} />
+	                        <Field label="Fee remarks" value={editForm.feeRemark} onChange={(value) => updateEdit("feeRemark", value)} />
+	                      </div>
+	                      <div className="flex flex-col gap-3 sm:flex-row">
+	                        <Button onClick={() => saveEdit(record)}>Save changes</Button>
+	                        <Button variant="secondary" onClick={discardEdit}>Discard changes</Button>
+	                      </div>
+	                    </div>
+	                  ) : (
+	                    <div className="space-y-4">
+	                      <div className="grid gap-3 text-sm md:grid-cols-2">
+	                        <Breakdown label="MYR paid to fund" value={formatMyr(record.fundingMyrPaid)} />
+	                        <Breakdown label="USD received" value={formatUsd(record.fundingUsdReceived)} />
+	                        <Breakdown label="Real funding rate" value={`${item.fundingRateMyrPerUsd.toFixed(4)} MYR/USD`} />
+	                        <Breakdown label="Merchant amount" value={formatMyr(record.merchantMyrAmount)} />
+	                        <Breakdown label="USD deducted" value={formatUsd(record.usdDeducted)} />
+	                        <Breakdown label="Cashback USD" value={formatUsd(record.cashbackUsd)} tone="good" />
+	                        <Breakdown label="Cashback value" value={formatMyr(item.cashbackValueMyr)} tone="good" />
+	                        <Breakdown label="Referral benefit" value={`${formatMyr(item.referralBenefitMyr)} (${(record.referralBenefitPct ?? 0).toFixed(2)}%)`} tone="good" />
+	                        <Breakdown label="Total cashback value" value={formatMyr(item.totalCashbackValueMyr)} tone="good" />
+	                        <Breakdown label="FX + fee cost" value={formatMyr(item.totalFxAndFeeCostMyr)} tone={item.totalFxAndFeeCostMyr >= 0 ? "bad" : "good"} />
+	                        <Breakdown label="Visible fees" value={formatUsd(item.visibleFeesUsd)} tone={item.visibleFeesUsd > 0 ? "bad" : undefined} />
+	                        <Breakdown label="Net cashback earned" value={formatMyr(item.netCashbackProfitMyr)} tone={item.netCashbackProfitMyr >= 0 ? "good" : "bad"} />
+	                      </div>
+	                      <Button variant="secondary" onClick={() => beginEdit(record)}>Edit details</Button>
+	                    </div>
+	                  )}
+	                </div>
+	              ) : null}
             </Card>
           );
         }) : (

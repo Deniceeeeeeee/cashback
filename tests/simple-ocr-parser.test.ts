@@ -74,4 +74,20 @@ describe("simple transaction OCR parser", () => {
     expect(parsed.cashbackUsd).toBeCloseTo(0.62);
     expect(parsed.appMyrPerUsd).toBeCloseTo(4);
   });
+
+  it("repairs a missing USD thousands prefix when MYR pair makes the rate impossible", () => {
+    const parsed = parseTransactionPhotoText(`
+      Transaction Details
+      - RM4,474.85 MYR
+      - $116.84 USD
+      ZURICH MTR EPAYMENT
+      Cashback + $33.50 USD
+      Transaction Amount 4474.85 MYR
+    `, 83);
+
+    expect(parsed.myrAmount).toBeCloseTo(4474.85);
+    expect(parsed.usdDeducted).toBeCloseTo(1116.84);
+    expect(parsed.appMyrPerUsd).toBeCloseTo(4.0067, 4);
+    expect(parsed.cashbackUsd).toBeCloseTo(33.5);
+  });
 });
