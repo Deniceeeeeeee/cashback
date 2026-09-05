@@ -131,10 +131,6 @@ npm run test
 Create `.env.local` from `.env.example` when needed.
 
 ```bash
-NEXT_PUBLIC_SUPABASE_URL=
-NEXT_PUBLIC_SUPABASE_ANON_KEY=
-SUPABASE_SERVICE_ROLE_KEY=
-ADMIN_EMAIL=
 OCR_PROVIDER=mock
 OCR_API_KEY=
 EXCHANGE_RATE_PROVIDER=exchangerate_host
@@ -142,8 +138,6 @@ EXCHANGE_RATE_API_KEY=
 UPLOAD_MAX_BYTES=8388608
 UPLOAD_RATE_LIMIT_PER_HOUR=20
 ```
-
-The current simple homepage does not require Supabase to calculate cashback locally. Some older dashboard/auth routes are still in the project and may require Supabase variables if you open those routes.
 
 ## OCR Notes
 
