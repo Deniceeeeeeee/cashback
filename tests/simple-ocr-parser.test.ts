@@ -90,4 +90,20 @@ describe("simple transaction OCR parser", () => {
     expect(parsed.appMyrPerUsd).toBeCloseTo(4.0067, 4);
     expect(parsed.cashbackUsd).toBeCloseTo(33.5);
   });
+
+  it("detects a non-USD foreign currency beside MYR", () => {
+    const parsed = parseTransactionPhotoText(`
+      Converted from 1,000 MYR
+      Converted to 285.71 SGD
+      Merchant charge MYR 350.00
+      Total 100.00 SGD
+      Cashback 3.00 SGD
+    `, 84);
+
+    expect(parsed.currencyCode).toBe("SGD");
+    expect(parsed.fundingMyrPaid).toBeCloseTo(1000);
+    expect(parsed.fundingUsdReceived).toBeCloseTo(285.71);
+    expect(parsed.usdDeducted).toBeCloseTo(100);
+    expect(parsed.cashbackUsd).toBeCloseTo(3);
+  });
 });

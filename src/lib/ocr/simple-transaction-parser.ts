@@ -2,6 +2,7 @@ import { toNumber } from "@/lib/finance/simple-calculator";
 
 export type ParsedTransactionPhoto = {
   date?: string;
+  currencyCode?: string;
   myrAmount?: number;
   usdDeducted?: number;
   fundingMyrPaid?: number;
@@ -20,6 +21,30 @@ export type ParsedTransactionPhoto = {
 
 function normalizeText(text: string) {
   return text.replace(/\s+/g, " ").trim();
+}
+
+const foreignCurrencyCodes = ["USD", "USDT", "USDC", "SGD", "EUR", "GBP", "AUD", "CAD", "JPY", "CNY", "HKD", "THB", "IDR", "TWD", "KRW", "PHP", "VND"];
+const foreignCurrencySymbol = `(?:US\\$|S\\$|€|£|¥|${foreignCurrencyCodes.join("|")}|\\$)`;
+
+function normalizeCurrencyCode(value: string | undefined) {
+  const code = (value || "USD").toUpperCase();
+  if (code === "RM" || code === "MYR") return "MYR";
+  if (code === "US$" || code === "$") return "USD";
+  if (code === "S$") return "SGD";
+  if (code === "€") return "EUR";
+  if (code === "£") return "GBP";
+  if (code === "¥") return "JPY";
+  return foreignCurrencyCodes.includes(code) ? code : "USD";
+}
+
+function parseCurrencyCode(text: string) {
+  const explicit = text.match(new RegExp(`\\b(${foreignCurrencyCodes.join("|")})\\b`, "i"));
+  if (explicit) return normalizeCurrencyCode(explicit[1]);
+  if (text.includes("S$")) return "SGD";
+  if (text.includes("€")) return "EUR";
+  if (text.includes("£")) return "GBP";
+  if (text.includes("¥")) return "JPY";
+  return "USD";
 }
 
 function parseDate(text: string) {
@@ -73,7 +98,7 @@ function parseDate(text: string) {
 
 function nearbyAmount(text: string, keywords: string[], currency: "myr" | "usd") {
   const escaped = keywords.join("|");
-  const symbol = currency === "myr" ? "(?:RM|MYR)" : "(?:US\\$|USD|USDT|USDC|\\$)";
+  const symbol = currency === "myr" ? "(?:RM|MYR)" : foreignCurrencySymbol;
   const after = new RegExp(`(?:${escaped})[^\\d]{0,35}${symbol}\\s*([0-9][0-9,.]*)`, "i");
   const before = new RegExp(`${symbol}\\s*([0-9][0-9,.]*)[^A-Za-z0-9]{0,35}(?:${escaped})`, "i");
   const suffixAfter = new RegExp(`(?:${escaped})[^\\d]{0,35}([0-9][0-9,.]*)\\s*${symbol}`, "i");
@@ -85,8 +110,8 @@ function nearbyAmount(text: string, keywords: string[], currency: "myr" | "usd")
 }
 
 function allCurrencyAmounts(text: string) {
-  const prefix = Array.from(text.matchAll(/\b(RM|MYR|US\$|USD|USDT|USDC|\$)\s*[-+]?([0-9][0-9,.]*)/gi)).map((match) => `${match[1]} ${match[2]}`);
-  const suffix = Array.from(text.matchAll(/\b[-+]?([0-9][0-9,.]*)\s*(MYR|USD|USDT|USDC)\b/gi)).map((match) => `${match[2]} ${match[1]}`);
+  const prefix = Array.from(text.matchAll(new RegExp(`\\b(RM|MYR|${foreignCurrencySymbol})\\s*[-+]?([0-9][0-9,.]*)`, "gi"))).map((match) => `${normalizeCurrencyCode(match[1])} ${match[2]}`);
+  const suffix = Array.from(text.matchAll(new RegExp(`\\b[-+]?([0-9][0-9,.]*)\\s*(MYR|${foreignCurrencyCodes.join("|")})\\b`, "gi"))).map((match) => `${normalizeCurrencyCode(match[2])} ${match[1]}`);
   return Array.from(new Set([...prefix, ...suffix]));
 }
 
@@ -112,8 +137,8 @@ function guessFundingMyrPaid(text: string) {
 function guessFundingUsdReceived(text: string) {
   const direct = nearbyAmount(text, ["converted to", "you receive", "you received", "received", "recipient gets", "recipient receives", "gets", "receive", "funded", "credited"], "usd");
   if (direct) return direct;
-  if (!/\b(converted|receive|received|recipient|funded|credited|moved|to\s+usd)\b/i.test(text)) return undefined;
-  const usdAmounts = Array.from(text.matchAll(/\b(?:US\$|USD|USDT|USDC|\$)\s*[-+]?([0-9][0-9,.]*)|[-+]?([0-9][0-9,.]*)\s*(?:USD|USDT|USDC)\b/gi))
+  if (!new RegExp(`\\b(converted|receive|received|recipient|funded|credited|moved|to\\s+(?:${foreignCurrencyCodes.join("|")}))\\b`, "i").test(text)) return undefined;
+  const usdAmounts = Array.from(text.matchAll(new RegExp(`\\b(?:${foreignCurrencySymbol})\\s*[-+]?([0-9][0-9,.]*)|[-+]?([0-9][0-9,.]*)\\s*(?:${foreignCurrencyCodes.join("|")})\\b`, "gi")))
     .map((match) => toNumber(match[1] ?? match[2]))
     .filter((value) => value > 1);
   return usdAmounts.length ? Math.max(...usdAmounts) : undefined;
@@ -126,7 +151,7 @@ function guessCashback(text: string) {
 function guessUsdDeducted(text: string, cashbackUsd?: number) {
   const direct = nearbyAmount(text, ["your total", "total", "deducted", "charged", "transaction amount", "amount", "spent"], "usd");
   if (direct && direct !== cashbackUsd) return direct;
-  const usdAmounts = Array.from(text.matchAll(/\b(?:US\$|USD|USDT|USDC|\$)\s*[-+]?([0-9][0-9,.]*)|[-+]?([0-9][0-9,.]*)\s*(?:USD|USDT|USDC)\b/gi))
+  const usdAmounts = Array.from(text.matchAll(new RegExp(`\\b(?:${foreignCurrencySymbol})\\s*[-+]?([0-9][0-9,.]*)|[-+]?([0-9][0-9,.]*)\\s*(?:${foreignCurrencyCodes.join("|")})\\b`, "gi")))
     .map((match) => toNumber(match[1] ?? match[2]))
     .filter((value) => value > 0 && value !== cashbackUsd && (!cashbackUsd || value > cashbackUsd));
   return usdAmounts.length ? Math.max(...usdAmounts) : undefined;
@@ -176,6 +201,7 @@ export function parseTransactionPhotoText(rawText: string, confidence = 0): Pars
 
   return {
     date: parseDate(text),
+    currencyCode: parseCurrencyCode(text),
     myrAmount,
     usdDeducted,
     fundingMyrPaid,
