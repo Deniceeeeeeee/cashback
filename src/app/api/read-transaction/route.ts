@@ -7,6 +7,7 @@ import { createWorker } from "tesseract.js";
 import { parseTransactionPhotoText } from "@/lib/ocr/simple-transaction-parser";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 const allowedTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
 const tesseractWorkerPath = path.join(process.cwd(), "node_modules", "tesseract.js", "src", "worker-script", "node", "index.js");

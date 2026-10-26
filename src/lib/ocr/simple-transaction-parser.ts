@@ -86,6 +86,12 @@ function parseDate(text: string) {
     dec: "12",
     december: "12"
   };
+  const namedDayFirst = text.match(/\b([0-9]{1,2})\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(20\d{2})\b/i);
+  if (namedDayFirst) {
+    const [, day, monthName, year] = namedDayFirst;
+    return `${year}-${monthNames[monthName.toLowerCase()]}-${day.padStart(2, "0")}`;
+  }
+
   const named = text.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+([0-9]{1,2})(?:,\s*(20\d{2}))?\b/i);
   if (named) {
     const [, monthName, day, year] = named;
@@ -110,9 +116,16 @@ function nearbyAmount(text: string, keywords: string[], currency: "myr" | "usd")
 }
 
 function allCurrencyAmounts(text: string) {
-  const prefix = Array.from(text.matchAll(new RegExp(`\\b(RM|MYR|${foreignCurrencySymbol})\\s*[-+]?([0-9][0-9,.]*)`, "gi"))).map((match) => `${normalizeCurrencyCode(match[1])} ${match[2]}`);
-  const suffix = Array.from(text.matchAll(new RegExp(`\\b[-+]?([0-9][0-9,.]*)\\s*(MYR|${foreignCurrencyCodes.join("|")})\\b`, "gi"))).map((match) => `${normalizeCurrencyCode(match[2])} ${match[1]}`);
+  const amountText = withoutPercentageLabels(text);
+  const prefix = Array.from(amountText.matchAll(new RegExp(`\\b(RM|MYR|${foreignCurrencySymbol})\\s*[-+]?([0-9][0-9,.]*)`, "gi"))).map((match) => `${normalizeCurrencyCode(match[1])} ${match[2]}`);
+  const suffix = Array.from(amountText.matchAll(new RegExp(`\\b[-+]?([0-9][0-9,.]*)\\s*(MYR|${foreignCurrencyCodes.join("|")})\\b`, "gi"))).map((match) => `${normalizeCurrencyCode(match[2])} ${match[1]}`);
   return Array.from(new Set([...prefix, ...suffix]));
+}
+
+function withoutPercentageLabels(text: string) {
+  return text
+    .replace(new RegExp(`\\b(?:${foreignCurrencyCodes.join("|")})\\s+\\d+(?:\\.\\d+)?\\s*%`, "gi"), " ")
+    .replace(/\b\d+(?:\.\d+)?\s*%/g, " ");
 }
 
 function parseRates(text: string) {
@@ -149,9 +162,10 @@ function guessCashback(text: string) {
 }
 
 function guessUsdDeducted(text: string, cashbackUsd?: number) {
-  const direct = nearbyAmount(text, ["your total", "total", "deducted", "charged", "transaction amount", "amount", "spent"], "usd");
+  const amountText = withoutPercentageLabels(text);
+  const direct = nearbyAmount(amountText, ["your total", "total", "deducted", "charged", "transaction amount", "amount", "spent"], "usd");
   if (direct && direct !== cashbackUsd) return direct;
-  const usdAmounts = Array.from(text.matchAll(new RegExp(`\\b(?:${foreignCurrencySymbol})\\s*[-+]?([0-9][0-9,.]*)|[-+]?([0-9][0-9,.]*)\\s*(?:${foreignCurrencyCodes.join("|")})\\b`, "gi")))
+  const usdAmounts = Array.from(amountText.matchAll(new RegExp(`\\b(?:${foreignCurrencySymbol})\\s*[-+]?([0-9][0-9,.]*)|[-+]?([0-9][0-9,.]*)\\s*(?:${foreignCurrencyCodes.join("|")})\\b`, "gi")))
     .map((match) => toNumber(match[1] ?? match[2]))
     .filter((value) => value > 0 && value !== cashbackUsd && (!cashbackUsd || value > cashbackUsd));
   return usdAmounts.length ? Math.max(...usdAmounts) : undefined;

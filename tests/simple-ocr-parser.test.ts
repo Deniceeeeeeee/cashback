@@ -58,6 +58,7 @@ describe("simple transaction OCR parser", () => {
     expect(parsed.fundingMyrPaid).toBeCloseTo(3000);
     expect(parsed.conversionFeeMyr).toBeCloseTo(18.19);
     expect(parsed.fundingUsdReceived).toBeCloseTo(732.63);
+    expect(parsed.date).toBe("2026-06-30");
   });
 
   it("extracts the July 11 screenshot style text", () => {
@@ -105,5 +106,23 @@ describe("simple transaction OCR parser", () => {
     expect(parsed.fundingUsdReceived).toBeCloseTo(285.71);
     expect(parsed.usdDeducted).toBeCloseTo(100);
     expect(parsed.cashbackUsd).toBeCloseTo(3);
+  });
+
+  it("does not mistake a cashback percentage for the USD transaction amount", () => {
+    const parsed = parseTransactionPhotoText(`
+      Transaction Details
+      - RM 118.80 MYR
+      - $29.57 USD
+      SURREAL BY SCOBY
+      Oct 22, 2026 at 1:40:41 PM
+      Cashback + $0.88 USD 3%
+      Transaction Amount 118.80 MYR
+    `, 82);
+
+    expect(parsed.date).toBe("2026-10-22");
+    expect(parsed.myrAmount).toBeCloseTo(118.8);
+    expect(parsed.usdDeducted).toBeCloseTo(29.57);
+    expect(parsed.cashbackUsd).toBeCloseTo(0.88);
+    expect(parsed.detectedAmounts).not.toContain("USD 3");
   });
 });

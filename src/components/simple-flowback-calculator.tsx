@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { calculateSimpleCashback, toNumber } from "@/lib/finance/simple-calculator";
+import { parseTransactionPhotoText } from "@/lib/ocr/simple-transaction-parser";
 import { cn, formatMyr, formatUsd } from "@/lib/utils";
 
 type SavedRecord = {
@@ -238,6 +239,50 @@ function confirmedAmounts(parsed: PhotoParseResult, kind: PhotoKind) {
   return summary || (parsed.detectedAmounts.length ? parsed.detectedAmounts.join(", ") : "none");
 }
 
+async function readTransactionPhoto(file: File) {
+  let serverError = "The OCR service did not respond.";
+
+  try {
+    const data = new FormData();
+    data.append("photo", file);
+    const response = await fetch("/api/read-transaction", { method: "POST", body: data });
+    const responseText = await response.text();
+    let payload: { parsed?: PhotoParseResult; error?: string };
+
+    try {
+      payload = JSON.parse(responseText) as { parsed?: PhotoParseResult; error?: string };
+    } catch {
+      throw new Error(response.ok
+        ? "The OCR service returned an unreadable response."
+        : `The OCR service is unavailable (${response.status}).`);
+    }
+
+    if (!response.ok || !payload.parsed) {
+      throw new Error(payload.error ?? "Could not read this photo.");
+    }
+
+    return { parsed: payload.parsed, usedBrowserFallback: false };
+  } catch (error) {
+    serverError = error instanceof Error ? error.message : serverError;
+  }
+
+  try {
+    const { createWorker } = await import("tesseract.js");
+    const worker = await createWorker("eng");
+    try {
+      const result = await worker.recognize(file);
+      return {
+        parsed: parseTransactionPhotoText(result.data.text, result.data.confidence),
+        usedBrowserFallback: true
+      };
+    } finally {
+      await worker.terminate();
+    }
+  } catch {
+    throw new Error(`${serverError} Browser OCR also could not start.`);
+  }
+}
+
 function spendingInputFromParsed(parsed: PhotoParseResult, fallbackDate: string, fallbackNote: string) {
   return {
     date: parsed.date ?? fallbackDate,
@@ -450,17 +495,11 @@ export function SimpleFlowbackCalculator() {
       status: "Reading conversion photo..."
     });
 
-    const data = new FormData();
-    data.append("photo", file);
-
     try {
-      const response = await fetch("/api/read-transaction", { method: "POST", body: data });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error ?? "Could not read this photo.");
-      const parsed = payload.parsed as PhotoParseResult;
+      const { parsed, usedBrowserFallback } = await readTransactionPhoto(file);
       patchFundingPhoto({
         parsed,
-        status: `Conversion photo read. Confirm MYR paid and ${normalizeCurrencyCode(parsed.currencyCode ?? form.currencyCode)} received below.`
+        status: `Conversion photo read${usedBrowserFallback ? " in your browser" : ""}. Confirm MYR paid and ${normalizeCurrencyCode(parsed.currencyCode ?? form.currencyCode)} received below.`
       });
       applyParsedPhoto(kind, parsed);
     } catch (error) {
@@ -478,17 +517,11 @@ export function SimpleFlowbackCalculator() {
       status: "Reading conversion photo again..."
     });
 
-    const data = new FormData();
-    data.append("photo", fundingPhoto.file);
-
     try {
-      const response = await fetch("/api/read-transaction", { method: "POST", body: data });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error ?? "Could not read this photo.");
-      const parsed = payload.parsed as PhotoParseResult;
+      const { parsed, usedBrowserFallback } = await readTransactionPhoto(fundingPhoto.file);
       patchFundingPhoto({
         parsed,
-        status: `Conversion photo read again. Confirm MYR paid and ${normalizeCurrencyCode(parsed.currencyCode ?? form.currencyCode)} received below.`
+        status: `Conversion photo read again${usedBrowserFallback ? " in your browser" : ""}. Confirm MYR paid and ${normalizeCurrencyCode(parsed.currencyCode ?? form.currencyCode)} received below.`
       });
       applyParsedPhoto("funding", parsed);
     } catch (error) {
@@ -526,17 +559,11 @@ export function SimpleFlowbackCalculator() {
 
     selectedFiles.forEach(async (file, fileIndex) => {
       const index = startIndex + fileIndex;
-      const data = new FormData();
-      data.append("photo", file);
-
       try {
-        const response = await fetch("/api/read-transaction", { method: "POST", body: data });
-        const payload = await response.json();
-        if (!response.ok) throw new Error(payload.error ?? "Could not read this photo.");
-        const parsed = payload.parsed as PhotoParseResult;
+        const { parsed, usedBrowserFallback } = await readTransactionPhoto(file);
         patchSpendingPhoto(index, {
           parsed,
-          status: "Spending photo read and added to totals. Confirm below."
+          status: `Spending photo read${usedBrowserFallback ? " in your browser" : ""} and added to totals. Confirm below.`
         });
         applyParsedPhoto("spending", parsed);
       } catch (error) {
@@ -555,18 +582,12 @@ export function SimpleFlowbackCalculator() {
       status: "Reading spending photo again..."
     });
 
-    const data = new FormData();
-    data.append("photo", photo.file);
-
     try {
-      const response = await fetch("/api/read-transaction", { method: "POST", body: data });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error ?? "Could not read this photo.");
-      const parsed = payload.parsed as PhotoParseResult;
+      const { parsed, usedBrowserFallback } = await readTransactionPhoto(photo.file);
       subtractParsedSpending(photo.parsed);
       patchSpendingPhoto(index, {
         parsed,
-        status: "Spending photo read again and totals updated. Confirm below."
+        status: `Spending photo read again${usedBrowserFallback ? " in your browser" : ""} and totals updated. Confirm below.`
       });
       applyParsedPhoto("spending", parsed);
     } catch (error) {
