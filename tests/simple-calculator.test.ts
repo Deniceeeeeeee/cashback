@@ -67,4 +67,22 @@ describe("simple Flowback funding-rate calculator", () => {
     expect(result.baseActualCashbackRate).toBeCloseTo(0.0034, 3);
     expect(result.actualCashbackRate).toBeCloseTo(result.baseActualCashbackRate + 0.01);
   });
+
+  it("calculates the JPJ transaction using the net USD received after the funding fee", () => {
+    const result = calculateSimpleCashback({
+      fundingMyrPaid: 6000,
+      fundingUsdReceived: 1449.06,
+      merchantMyrAmount: 575.2,
+      usdDeducted: 139.87,
+      cashbackUsd: 5.59
+    });
+
+    expect(result.fundingRateMyrPerUsd).toBeCloseTo(4.140615, 6);
+    expect(result.actualPurchaseCostMyr).toBeCloseTo(579.147861, 6);
+    expect(result.totalFxAndFeeCostMyr).toBeCloseTo(3.947861, 6);
+    expect(result.cashbackValueMyr).toBeCloseTo(23.14604, 5);
+    expect(result.netCashbackProfitMyr).toBeCloseTo(19.198178, 6);
+    expect(result.advertisedCashbackRate).toBeCloseTo(0.03996, 4);
+    expect(result.actualCashbackRate).toBeCloseTo(0.0333765, 6);
+  });
 });

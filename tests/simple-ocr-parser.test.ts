@@ -125,4 +125,23 @@ describe("simple transaction OCR parser", () => {
     expect(parsed.cashbackUsd).toBeCloseTo(0.88);
     expect(parsed.detectedAmounts).not.toContain("USD 3");
   });
+
+  it("does not treat the card total as a fee when the screenshot says zero fees", () => {
+    const parsed = parseTransactionPhotoText(`
+      JPJ-UTC MELAKA
+      -$139.87
+      Today, 3:32 PM
+      Cashback - Base +$5.59
+      Merchant charge MYR 575.20
+      Exchange rate $1 = MYR 4.11239
+      FX fee Zero fees
+      Your total $139.87
+    `, 84);
+
+    expect(parsed.myrAmount).toBeCloseTo(575.2);
+    expect(parsed.usdDeducted).toBeCloseTo(139.87);
+    expect(parsed.cashbackUsd).toBeCloseTo(5.59);
+    expect(parsed.fixedTransferFeeUsd).toBeUndefined();
+    expect(parsed.appMyrPerUsd).toBeCloseTo(4.11239, 4);
+  });
 });

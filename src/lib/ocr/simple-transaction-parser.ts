@@ -48,6 +48,14 @@ function parseCurrencyCode(text: string) {
 }
 
 function parseDate(text: string) {
+  if (/\btoday\b/i.test(text)) {
+    const today = new Date();
+    const year = today.getFullYear();
+    const month = String(today.getMonth() + 1).padStart(2, "0");
+    const day = String(today.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  }
+
   const iso = text.match(/\b(20\d{2})[-/.](0?[1-9]|1[0-2])[-/.](0?[1-9]|[12]\d|3[01])\b/);
   if (iso) {
     const [, year, month, day] = iso;
@@ -187,6 +195,8 @@ function repairUsdAmountFromMyrPair(myrAmount?: number, usdAmount?: number) {
 }
 
 function guessUsdFee(text: string) {
+  const explicitlyZero = /\b(?:fx|network|transfer|conversion|withdrawal)?\s*fees?\s*(?:[:=\-]\s*)?(?:zero|none|no\s+fees?|0(?:\.0+)?)\b/i.test(text);
+  if (explicitlyZero) return undefined;
   return nearbyAmount(text, ["fee", "transfer fee", "network fee", "withdrawal fee"], "usd");
 }
 
